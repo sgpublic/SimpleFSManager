@@ -85,16 +85,50 @@ export function PartitionRow({
 }) {
   const { t } = useTranslation();
   const details = buildPartitionDetails(disk, partition, t);
+  const usage = partition.usage;
+  const usableTotalBytes = usage ? usage.usedBytes + usage.availableBytes : 0;
+  const reservedBytes = usage
+    ? Math.max(0, usage.totalBytes - usableTotalBytes)
+    : 0;
   const usedPercent =
-    partition.usage && partition.usage.totalBytes > 0
+    usage && usableTotalBytes > 0
       ? Math.min(
           100,
-          Math.max(
-            0,
-            (partition.usage.usedBytes / partition.usage.totalBytes) * 100,
-          ),
+          Math.max(0, Math.ceil((usage.usedBytes / usableTotalBytes) * 100)),
         )
-      : 0;
+      : usage && usage.totalBytes > 0 && usage.availableBytes === 0
+        ? 100
+        : 0;
+  const isFull = Boolean(
+    usage && (usage.availableBytes === 0 || usedPercent >= 100),
+  );
+  const isNearFull = !isFull && usedPercent >= 90;
+  const barColor = isFull
+    ? "bg-rose-500"
+    : isNearFull
+      ? "bg-amber-400"
+      : "bg-cyan-400";
+  const percentColor = isFull
+    ? "text-rose-400"
+    : isNearFull
+      ? "text-amber-300"
+      : undefined;
+  const spaceLabel = usage
+    ? t("dashboard.spaceUsage", {
+        available: formatBytes(usage.availableBytes),
+        total: formatBytes(usableTotalBytes),
+      })
+    : "";
+  const spaceDetail = usage
+    ? reservedBytes > 0
+      ? t("dashboard.spaceUsageDetailWithReserved", {
+          used: formatBytes(usage.usedBytes),
+          reserved: formatBytes(reservedBytes),
+        })
+      : t("dashboard.spaceUsageDetail", {
+          used: formatBytes(usage.usedBytes),
+        })
+    : undefined;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/70 py-3 last:border-0">
@@ -110,16 +144,11 @@ export function PartitionRow({
             ? ` · ${partition.mountpoints.join(", ")}`
             : ""}
         </p>
-        {partition.usage && (
-          <div className="mt-3 max-w-md">
+        {usage && (
+          <div className="mt-3 max-w-md" title={spaceDetail}>
             <div className="mb-1 flex justify-between text-xs text-slate-400">
-              <span>
-                {t("dashboard.spaceUsage", {
-                  used: formatBytes(partition.usage.usedBytes),
-                  total: formatBytes(partition.usage.totalBytes),
-                })}
-              </span>
-              <span>{usedPercent.toFixed(0)}%</span>
+              <span>{spaceLabel}</span>
+              <span className={percentColor}>{usedPercent}%</span>
             </div>
             <div
               className="h-1.5 overflow-hidden rounded-full bg-slate-800"
@@ -127,13 +156,10 @@ export function PartitionRow({
               aria-valuenow={usedPercent}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label={t("dashboard.spaceUsage", {
-                used: formatBytes(partition.usage.usedBytes),
-                total: formatBytes(partition.usage.totalBytes),
-              })}
+              aria-label={spaceLabel}
             >
               <div
-                className="h-full rounded-full bg-cyan-400"
+                className={`h-full rounded-full ${barColor}`}
                 style={{ width: `${usedPercent}%` }}
               />
             </div>

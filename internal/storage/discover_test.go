@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 type fakeRunner struct {
@@ -50,6 +52,70 @@ func TestListReportsUsageForMountedPartition(t *testing.T) {
 	if usage == nil || usage.TotalBytes == 0 || usage.UsedBytes > usage.TotalBytes {
 		t.Fatalf("usage = %#v", usage)
 	}
+}
+
+func TestUsageFromStatfs(t *testing.T) {
+	t.Run("prefers Frsize over Bsize", func(t *testing.T) {
+		got := usageFromStatfs(unix.Statfs_t{
+			Bsize:  65536,
+			Frsize: 4096,
+			Blocks: 1000,
+			Bfree:  200,
+			Bavail: 150,
+		})
+		if got == nil {
+			t.Fatal("usage = nil, want non-nil")
+		}
+		if got.TotalBytes != 1000*4096 || got.UsedBytes != 800*4096 || got.AvailableBytes != 150*4096 {
+			t.Fatalf("usage = %#v", got)
+		}
+	})
+
+	t.Run("falls back to Bsize when Frsize is zero", func(t *testing.T) {
+		got := usageFromStatfs(unix.Statfs_t{
+			Bsize:  4096,
+			Frsize: 0,
+			Blocks: 100,
+			Bfree:  40,
+			Bavail: 35,
+		})
+		if got == nil {
+			t.Fatal("usage = nil, want non-nil")
+		}
+		if got.TotalBytes != 100*4096 || got.UsedBytes != 60*4096 || got.AvailableBytes != 35*4096 {
+			t.Fatalf("usage = %#v", got)
+		}
+	})
+
+	t.Run("full for non-root user with reserved blocks remaining", func(t *testing.T) {
+		got := usageFromStatfs(unix.Statfs_t{
+			Frsize: 4096,
+			Blocks: 1000,
+			Bfree:  50,
+			Bavail: 0,
+		})
+		if got == nil {
+			t.Fatal("usage = nil, want non-nil")
+		}
+		if got.TotalBytes != 1000*4096 || got.UsedBytes != 950*4096 || got.AvailableBytes != 0 {
+			t.Fatalf("usage = %#v", got)
+		}
+	})
+
+	t.Run("clamps invalid counts and rejects non-positive block sizes", func(t *testing.T) {
+		if got := usageFromStatfs(unix.Statfs_t{Bsize: 0, Frsize: 0, Blocks: 10}); got != nil {
+			t.Fatalf("usage = %#v, want nil", got)
+		}
+		got := usageFromStatfs(unix.Statfs_t{
+			Frsize: 4096,
+			Blocks: 100,
+			Bfree:  120,
+			Bavail: 150,
+		})
+		if got == nil || got.UsedBytes != 0 || got.AvailableBytes != 100*4096 {
+			t.Fatalf("usage = %#v", got)
+		}
+	})
 }
 
 func (r fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {

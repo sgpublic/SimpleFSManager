@@ -542,13 +542,33 @@ func mountpoints(values []*string) []string {
 
 func usage(path string) *FileSystemUsage {
 	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil || stat.Bsize <= 0 {
+	if err := unix.Statfs(path, &stat); err != nil {
 		return nil
 	}
-	blockSize := uint64(stat.Bsize)
+	return usageFromStatfs(stat)
+}
+
+func usageFromStatfs(stat unix.Statfs_t) *FileSystemUsage {
+	rawBlockSize := stat.Frsize
+	if rawBlockSize <= 0 {
+		rawBlockSize = stat.Bsize
+	}
+	if rawBlockSize <= 0 {
+		return nil
+	}
+	blockSize := uint64(rawBlockSize)
+	total := stat.Blocks * blockSize
+	var used uint64
+	if stat.Blocks > stat.Bfree {
+		used = (stat.Blocks - stat.Bfree) * blockSize
+	}
+	avail := stat.Bavail * blockSize
+	if avail > total {
+		avail = total
+	}
 	return &FileSystemUsage{
-		TotalBytes:     stat.Blocks * blockSize,
-		UsedBytes:      (stat.Blocks - stat.Bfree) * blockSize,
-		AvailableBytes: stat.Bavail * blockSize,
+		TotalBytes:     total,
+		UsedBytes:      used,
+		AvailableBytes: avail,
 	}
 }
